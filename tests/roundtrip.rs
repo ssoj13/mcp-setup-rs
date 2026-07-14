@@ -18,21 +18,14 @@ fn spec() -> HostSpec {
         .with_docs(HintDocs::new(["## demo\n\nUse `{{MCP_SERVER_KEY}}` for X."]))
 }
 
-/// Create the marker dir each client uses to decide "this agent is installed for this user",
-/// so user-scope installs are not skipped.
+/// Pretend every supported agent is installed for this user, by creating the marker directory each
+/// one is detected by. Driven off the registry, so a newly added client is covered automatically.
 fn make_agent_dirs(home: &Path) {
-    for dir in [
-        ".qwen",
-        ".gemini",
-        ".cursor",
-        ".claude",
-        ".codex",
-        ".config/opencode",
-    ] {
-        std::fs::create_dir_all(home.join(dir)).unwrap();
+    for client in clients::all() {
+        std::fs::create_dir_all(client.user_marker_dir(home)).unwrap();
     }
-    // Codex would otherwise shell out to a real `codex` binary.
-    unsafe { std::env::set_var("MCP_SETUP_FORCE_CODEX_TOML", "1") };
+    // Otherwise Codex would shell out to a real `codex` binary.
+    unsafe { std::env::set_var("MCP_SETUP_FORCE_TOML", "1") };
 }
 
 #[test]
@@ -58,10 +51,12 @@ fn every_client_installs_reports_and_uninstalls_in_user_scope() {
             client.id()
         );
 
-        // Hints landed in the agent's context file, with placeholders substituted.
-        let hints = applied.hints_path.clone().expect(client.id());
-        let hints_raw = std::fs::read_to_string(&hints).unwrap();
-        assert!(hints_raw.contains("Use `demo-mcp` for X."), "{}", client.id());
+        // Hints landed in the agent's context file, with placeholders substituted — for the
+        // agents that have one. (Claude Desktop, VS Code, Cline, … have no rules file.)
+        if let Some(hints) = applied.hints_path.clone() {
+            let hints_raw = std::fs::read_to_string(&hints).unwrap();
+            assert!(hints_raw.contains("Use `demo-mcp` for X."), "{}", client.id());
+        }
 
         let status = host::status(&ctx, client, &Scope::User, &spec).unwrap();
         assert!(status.installed, "{}: status should be installed", client.id());
@@ -76,12 +71,14 @@ fn every_client_installs_reports_and_uninstalls_in_user_scope() {
 
         let raw_after = std::fs::read_to_string(&applied.settings_path).unwrap();
         assert!(!raw_after.contains(KEY), "{}: key left behind", client.id());
-        let hints_after = std::fs::read_to_string(&hints).unwrap_or_default();
-        assert!(
-            !hints_after.contains("Use `demo-mcp` for X."),
-            "{}: hints left behind",
-            client.id()
-        );
+        if let Some(hints) = applied.hints_path.clone() {
+            let hints_after = std::fs::read_to_string(&hints).unwrap_or_default();
+            assert!(
+                !hints_after.contains("Use `demo-mcp` for X."),
+                "{}: hints left behind",
+                client.id()
+            );
+        }
 
         let status = host::status(&ctx, client, &Scope::User, &spec).unwrap();
         assert!(!status.installed, "{}", client.id());
@@ -99,7 +96,7 @@ fn project_scope_writes_into_the_project_tree() {
     let ctx = SetupContext::from_home(home).unwrap();
     let scope = Scope::Project(proj.clone());
 
-    for client in clients::all() {
+    for client in clients::all().into_iter().filter(|c| c.supports_project()) {
         let r = host::install(&ctx, client, &scope, &spec())
             .unwrap_or_else(|e| panic!("{} project install: {e}", client.id()));
         assert!(

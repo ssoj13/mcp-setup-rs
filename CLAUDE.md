@@ -22,8 +22,8 @@ src/mcp_setup.rs   lib root (путь задан в [lib] path)
   client.rs        trait McpClient + ContextFile (где агент читает свои правила)
   json_client.rs   ДВИЖОК всех JSON-клиентов: merge/backup/unmerge. Единственное место с логикой.
   json_merge.rs    примитивы JSON + EntryStyle (диалекты entry) + вложенный parent_path
-  clients/mod.rs   РЕЕСТР: каждый JSON-клиент = одна const. Новый клиент = запись + строка в all()
-  clients/codex.rs единственный не-JSON клиент (TOML + `codex mcp add`)
+  toml_client.rs   движок TOML-клиентов (Codex, Grok Build): отличаются только путём и наличием CLI
+  clients/mod.rs   РЕЕСТР: клиент = одна const (JsonClient/TomlClient). Новый = запись + строка в all()
   hints.rs         управляемый markdown-блок в CLAUDE.md/AGENTS.md/...
   marked_md.rs     маркеры begin/end, сохранение пользовательских заметок
   manifest.rs      ~/.mcp-setup/manifests/* — чем доказываем, что запись наша
@@ -50,8 +50,19 @@ src/mcp_setup.rs   lib root (путь задан в [lib] path)
 - Манифесты старого формата читаются через `#[serde(alias)]` на `hints_file`/`hints_marker`
   (раньше назывались `second_level_qwen_md` / `second_level_marker_token`).
 
+## Клиенты (18)
+
+CLI: claude, codex, grok (xAI Grok Build), gemini, qwen, opencode, amp, crush.
+Редакторы: cursor, vscode, zed, windsurf, kiro, junie. Расширения VS Code: cline, roo.
+Прочее: claude-desktop, warp.
+
+Сознательно НЕ поддержаны:
+- JetBrains AI Assistant — конфиг MCP лежит во внутреннем хранилище IDE, файла нет вообще.
+- Goose / Continue.dev — YAML и другие имена полей (у Goose `cmd`/`envs`), нужен отдельный движок.
+- LM Studio — документированный путь противоречит открытому багрепорту, ждём стабилизации доков.
+- Trae — путь глобального конфига не подтверждён официальными доками.
+
 ## TODO
 
-- [ ] Добавить клиентов по итогам ресёрча: Claude Desktop, VS Code, Windsurf, Cline, Roo, Zed,
-      Grok CLI, LM Studio, Goose, Continue, Warp (только проверенные пути!).
+- [ ] Спот-чек путей на живых машинах (особенно Windows: VS Code, Zed, Crush), прежде чем считать их стабильными.
 - [ ] Возможно, публикация на crates.io (сейчас приватная репа, потребление по git+ssh).

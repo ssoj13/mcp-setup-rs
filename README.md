@@ -43,14 +43,33 @@ $ my-mcp uninstall
 
 ## Supported clients
 
-| Client | Config | Servers key | Context file |
-|---|---|---|---|
-| Claude Code | `~/.claude.json` / `<proj>/.mcp.json` | `mcpServers` | `CLAUDE.md` |
-| Codex | `~/.codex/config.toml` (or `codex mcp add`) | `mcp_servers` | `AGENTS.md` |
-| Cursor | `~/.cursor/mcp.json` | `mcpServers` | `AGENTS.md` |
-| Gemini CLI | `~/.gemini/settings.json` | `mcpServers` | `GEMINI.md` |
-| Qwen Code | `~/.qwen/settings.json` | `mcpServers` | `QWEN.md` |
-| OpenCode | `~/.config/opencode/opencode.json` | `mcp` | `AGENTS.md` |
+18 agents. `--client <id>` targets one; the default is all of them (an agent the user does not have
+is skipped, never created).
+
+| id | Client | Config | Servers key | Context file |
+|---|---|---|---|---|
+| `claude` | Claude Code | `~/.claude.json` / `<proj>/.mcp.json` | `mcpServers` | `CLAUDE.md` |
+| `claude-desktop` | Claude Desktop | `claude_desktop_config.json` | `mcpServers` | — |
+| `codex` | Codex | `~/.codex/config.toml` (or `codex mcp add`) | `mcp_servers` | `AGENTS.md` |
+| `grok` | Grok Build (xAI) | `~/.grok/config.toml` | `mcp_servers` | `AGENTS.md` |
+| `gemini` | Gemini CLI | `~/.gemini/settings.json` | `mcpServers` | `GEMINI.md` |
+| `qwen` | Qwen Code | `~/.qwen/settings.json` | `mcpServers` | `QWEN.md` |
+| `opencode` | OpenCode | `~/.config/opencode/opencode.json` | `mcp` | `AGENTS.md` |
+| `amp` | Amp | `~/.config/amp/settings.json` | `amp.mcpServers` | `AGENTS.md` |
+| `crush` | Crush | `crush.json` | `mcp` | `CRUSH.md` |
+| `cursor` | Cursor | `~/.cursor/mcp.json` | `mcpServers` | `AGENTS.md` |
+| `vscode` | VS Code (Copilot) | `mcp.json` / `.vscode/mcp.json` | `servers` | — |
+| `zed` | Zed | Zed `settings.json` | `context_servers` | `AGENTS.md` |
+| `windsurf` | Windsurf | `~/.codeium/windsurf/mcp_config.json` | `mcpServers` | — |
+| `kiro` | Kiro | `~/.kiro/settings/mcp.json` | `mcpServers` | `AGENTS.md` |
+| `junie` | JetBrains Junie | `~/.junie/mcp/mcp.json` | `mcpServers` | — |
+| `cline` | Cline | `cline_mcp_settings.json` | `mcpServers` | — |
+| `roo` | Roo Code | Roo `mcp_settings.json` / `.roo/mcp.json` | `mcpServers` | `AGENTS.md` |
+| `warp` | Warp | `~/.warp/.mcp.json` | `mcpServers` | `WARP.md` |
+
+Dialects differ, and the crate owns that knowledge: VS Code needs `"type": "stdio"`, OpenCode wants
+`command` as an argv array, Zed marks local servers `"source": "custom"`, Amp nests everything under
+a single dotted `amp.mcpServers` key, and Codex/Grok are TOML rather than JSON.
 
 ## Two levels
 
@@ -71,8 +90,13 @@ $ my-mcp uninstall
 
 ## Adding a client
 
-A JSON-config agent is pure data — one `JsonClient` const in `src/clients/mod.rs` plus one line in
-`all()`. Only a non-JSON config (like Codex's TOML) needs an `impl McpClient`.
+An agent is pure data: one `JsonClient` (or `TomlClient`) const in `src/clients/mod.rs`, plus one
+line in `all()`. The roundtrip test walks the registry, so a new client is covered by the existing
+suite automatically. Only a genuinely new config format needs an `impl McpClient`.
+
+Not supported on purpose: **JetBrains AI Assistant** (MCP config lives in internal IDE storage —
+there is no file to write), and the YAML-config agents (Goose, Continue.dev), whose formats differ
+enough to need their own engine.
 
 ## License
 

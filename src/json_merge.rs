@@ -19,6 +19,8 @@ pub enum EntryStyle {
     TypedStdio,
     /// `{ "type": "local", "command": ["exe", "arg"], "env": {...} }` — OpenCode.
     LocalCommandArray,
+    /// `{ "source": "custom", "command": "exe", "args": [...], "env": {...} }` — Zed.
+    ZedCustom,
 }
 
 impl EntryStyle {
@@ -42,9 +44,15 @@ impl EntryStyle {
                 o.insert("type".to_string(), Value::String("local".to_string()));
                 o.insert("command".to_string(), Value::Array(cmd));
             }
-            Self::Plain | Self::TypedStdio => {
-                if self == Self::TypedStdio {
-                    o.insert("type".to_string(), Value::String("stdio".to_string()));
+            Self::Plain | Self::TypedStdio | Self::ZedCustom => {
+                match self {
+                    Self::TypedStdio => {
+                        o.insert("type".to_string(), Value::String("stdio".to_string()));
+                    }
+                    Self::ZedCustom => {
+                        o.insert("source".to_string(), Value::String("custom".to_string()));
+                    }
+                    _ => {}
                 }
                 o.insert("command".to_string(), Value::String(stdio.command.clone()));
                 if !stdio.args.is_empty() {

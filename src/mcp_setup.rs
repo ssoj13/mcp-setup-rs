@@ -45,6 +45,7 @@
 
 mod backup;
 mod json_client;
+mod toml_client;
 mod json_merge;
 mod manifest;
 
@@ -65,6 +66,7 @@ pub use docs::HintDocs;
 pub use error::{Result, SetupError};
 pub use host::{HostSpec, install, status, uninstall};
 pub use json_client::JsonClient;
+pub use toml_client::TomlClient;
 pub use json_merge::EntryStyle;
 pub use types::{
     ApplyReport, HintsConfig, INSTALL_ID_ENV_KEY, InstallPlan, RemoveReport, Scope, SetupContext,

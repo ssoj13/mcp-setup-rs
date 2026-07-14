@@ -52,6 +52,10 @@ pub trait McpClient: Sync {
         true
     }
 
+    /// The directory whose existence means "this agent is installed for this user". We never
+    /// create it: an agent the user does not have is skipped, not conjured.
+    fn user_marker_dir(&self, home: &Path) -> PathBuf;
+
     fn apply(&self, ctx: &SetupContext, scope: &Scope, plan: &InstallPlan) -> Result<ApplyReport>;
     fn remove(&self, ctx: &SetupContext, scope: &Scope, plan: &InstallPlan)
     -> Result<RemoveReport>;

@@ -130,6 +130,10 @@ impl McpClient for JsonClient {
         self.project_config.is_some()
     }
 
+    fn user_marker_dir(&self, home: &Path) -> PathBuf {
+        (self.user_marker)(home)
+    }
+
     fn apply(&self, ctx: &SetupContext, scope: &Scope, plan: &InstallPlan) -> Result<ApplyReport> {
         let home = ctx.home_dir();
         self.ensure_scope_ready(scope, home)?;
