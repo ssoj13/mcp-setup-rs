@@ -1,0 +1,32 @@
+[package]
+name = "mcp-setup-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Register (and cleanly remove) a local stdio MCP server in AI coding agents: Claude Code/Desktop, Codex, Cursor, VS Code, Windsurf, Gemini CLI, Qwen Code, OpenCode, Cline, Roo, Zed, Goose, LM Studio, Continue, Warp"
+repository = "https://github.com/ssoj13/mcp-setup-rs"
+keywords = ["mcp", "install", "cli", "agents", "setup"]
+categories = ["command-line-utilities", "config"]
+readme = "README.md"
+
+[lib]
+name = "mcp_setup"
+path = "src/mcp_setup.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml_edit = "0.25"
+dirs = "6"
+clap = { version = "4", features = ["derive"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = ["cli"]
+# `install` / `uninstall` / `status` clap subcommands + result table. Drop it to embed the
+# library in a host that builds its own front-end.
+cli = ["dep:clap"]
