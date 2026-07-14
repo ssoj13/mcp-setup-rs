@@ -8,10 +8,10 @@ use crate::client::{ContextFile, McpClient};
 use crate::error::{Result, SetupError};
 use crate::hints::{self, ClientDoc};
 use crate::json_merge::{
-    EntryStyle, ensure_key_available_for_apply, find_custom_mcp_server_key,
-    is_ours, mcp_install_id_from_value, read_root_object, remove_mcp_server, servers_at,
-    upsert_mcp_server, write_root_object,
+    EntryStyle, ensure_key_available_for_apply, find_custom_mcp_server_key, is_ours,
+    mcp_install_id_from_value, servers_at,
 };
+use crate::jsonc::{read_root_object, remove_in_file, upsert_in_file};
 use crate::manifest::{InstallManifest, MANIFEST_SCHEMA};
 use crate::types::{
     ApplyReport, INSTALL_ID_ENV_KEY, InstallPlan, RemoveReport, Scope, SetupContext, StatusReport,
@@ -142,7 +142,7 @@ impl McpClient for JsonClient {
         let manifest_path = self.manifest_path(ctx, scope, plan)?;
         let new_val = self.entry.build(&plan.stdio, &plan.install_id);
 
-        let mut root = read_root_object(&settings_path)?;
+        let root = read_root_object(&settings_path)?;
         ensure_key_available_for_apply(
             &root,
             self.parent_path,
@@ -163,8 +163,14 @@ impl McpClient for JsonClient {
             None
         };
         if changed {
-            upsert_mcp_server(&mut root, self.parent_path, &plan.mcp_server_key, new_val);
-            write_root_object(&settings_path, &root)?;
+            // Edits the file in place through the CST: the user's comments, key order and
+            // indentation survive untouched.
+            upsert_in_file(
+                &settings_path,
+                self.parent_path,
+                &plan.mcp_server_key,
+                &new_val,
+            )?;
         }
 
         let mut manifest = InstallManifest {
@@ -220,7 +226,7 @@ impl McpClient for JsonClient {
             m.ensure_matches(&settings_path, plan)?;
         }
 
-        let mut root = read_root_object(&settings_path)?;
+        let root = read_root_object(&settings_path)?;
         let existing = servers_at(&root, self.parent_path)
             .and_then(|servers| servers.get(&plan.mcp_server_key))
             .cloned();
@@ -240,9 +246,8 @@ impl McpClient for JsonClient {
             Some(id) if is_ours(&id, &plan.mcp_server_key) => {
                 let backup_path = backup_file_if_exists(&settings_path)?;
                 let removed =
-                    remove_mcp_server(&mut root, self.parent_path, &plan.mcp_server_key);
+                    remove_in_file(&settings_path, self.parent_path, &plan.mcp_server_key)?;
                 debug_assert!(removed);
-                write_root_object(&settings_path, &root)?;
                 let mut report = RemoveReport {
                     client: self.id,
                     settings_path,

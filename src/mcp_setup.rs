@@ -47,6 +47,7 @@ mod backup;
 mod json_client;
 mod toml_client;
 mod json_merge;
+mod jsonc;
 mod manifest;
 
 pub mod client;

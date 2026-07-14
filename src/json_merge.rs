@@ -2,7 +2,6 @@
 //! (possibly nested) servers map, building an entry in the client's dialect, and merging safely.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -68,43 +67,6 @@ impl EntryStyle {
     }
 }
 
-/// Read a JSON object from `path`; a missing or empty file is an empty object, not an error.
-pub fn read_root_object(path: &Path) -> Result<Map<String, Value>> {
-    if !path.exists() {
-        return Ok(Map::new());
-    }
-    let raw = std::fs::read_to_string(path).map_err(|e| SetupError::io(path.to_path_buf(), e))?;
-    if raw.trim().is_empty() {
-        return Ok(Map::new());
-    }
-    let val: Value = serde_json::from_str(&raw).map_err(|e| SetupError::InvalidJson {
-        path: path.to_path_buf(),
-        source: e,
-    })?;
-    match val {
-        Value::Object(map) => Ok(map),
-        _ => Err(SetupError::ExpectedJsonObject {
-            path: path.to_path_buf(),
-        }),
-    }
-}
-
-/// Writes pretty-printed JSON (2-space) to `path`, creating parent dirs.
-pub fn write_root_object(path: &Path, root: &Map<String, Value>) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| SetupError::io(parent.to_path_buf(), e))?;
-    }
-    let raw =
-        serde_json::to_string_pretty(&Value::Object(root.clone())).map_err(|e| {
-            SetupError::InvalidJson {
-                path: PathBuf::from(path),
-                source: e,
-            }
-        })?;
-    std::fs::write(path, format!("{raw}\n")).map_err(|e| SetupError::io(path.to_path_buf(), e))?;
-    Ok(())
-}
-
 /// The servers map, e.g. `["mcpServers"]` or `["mcp", "servers"]` (VS Code user settings).
 pub fn servers_at<'a>(root: &'a Map<String, Value>, path: &[&str]) -> Option<&'a Map<String, Value>> {
     let mut cur = root;
@@ -116,25 +78,6 @@ pub fn servers_at<'a>(root: &'a Map<String, Value>, path: &[&str]) -> Option<&'a
         cur = next;
     }
     None
-}
-
-/// Same, creating intermediate objects. A non-object value on the way is replaced — the caller
-/// has already established (via `ensure_key_available_for_apply`) that we may write here.
-fn servers_at_mut<'a>(
-    root: &'a mut Map<String, Value>,
-    path: &[&str],
-) -> &'a mut Map<String, Value> {
-    let mut cur = root;
-    for key in path {
-        if !cur.get(*key).map(Value::is_object).unwrap_or(false) {
-            cur.insert((*key).to_string(), Value::Object(Map::new()));
-        }
-        cur = cur
-            .get_mut(*key)
-            .and_then(Value::as_object_mut)
-            .expect("just inserted an object");
-    }
-    cur
 }
 
 pub fn mcp_install_id_from_value(v: &Value) -> Option<String> {
@@ -225,30 +168,6 @@ pub fn ensure_key_available_for_apply(
     }
 }
 
-pub fn upsert_mcp_server(
-    root: &mut Map<String, Value>,
-    parent_path: &[&str],
-    key: &str,
-    entry: Value,
-) {
-    servers_at_mut(root, parent_path).insert(key.to_string(), entry);
-}
-
-/// Removes `parent_path.<key>` if present. Returns true if something was removed.
-pub fn remove_mcp_server(root: &mut Map<String, Value>, parent_path: &[&str], key: &str) -> bool {
-    let mut cur = root;
-    for (i, k) in parent_path.iter().enumerate() {
-        let Some(next) = cur.get_mut(*k).and_then(Value::as_object_mut) else {
-            return false;
-        };
-        if i == parent_path.len() - 1 {
-            return next.remove(key).is_some();
-        }
-        cur = next;
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,25 +198,31 @@ mod tests {
         assert_eq!(local["env"][INSTALL_ID_ENV_KEY], "id1");
     }
 
+    /// The servers map may sit one level down (VS Code user settings: `mcp` → `servers`).
     #[test]
-    fn nested_parent_path_roundtrip() {
-        let mut root = Map::new();
+    fn nested_parent_path_is_walked() {
+        let root = serde_json::json!({"mcp": {"servers": {"srv": {"env": {INSTALL_ID_ENV_KEY: "id1"}}}}});
+        let root = root.as_object().unwrap().clone();
         let path = ["mcp", "servers"];
-        upsert_mcp_server(&mut root, &path, "srv", EntryStyle::Plain.build(&stdio(), "id1"));
         assert!(servers_at(&root, &path).unwrap().contains_key("srv"));
         assert_eq!(
             mcp_install_id_from_value(servers_at(&root, &path).unwrap().get("srv").unwrap())
                 .as_deref(),
             Some("id1")
         );
-        assert!(remove_mcp_server(&mut root, &path, "srv"));
-        assert!(!remove_mcp_server(&mut root, &path, "srv"));
+        assert!(servers_at(&root, &["nope"]).is_none());
+    }
+
+    fn root_with(key: &str, entry: Value) -> Map<String, Value> {
+        serde_json::json!({"mcpServers": {key: entry}})
+            .as_object()
+            .unwrap()
+            .clone()
     }
 
     #[test]
     fn apply_refuses_to_clobber_foreign_entry() {
-        let mut root = Map::new();
-        upsert_mcp_server(&mut root, &["mcpServers"], "srv", serde_json::json!({"command": "x"}));
+        let root = root_with("srv", serde_json::json!({"command": "x"}));
         let err = ensure_key_available_for_apply(&root, &["mcpServers"], "srv", "srv", "srv:1.0")
             .unwrap_err();
         assert!(matches!(err, SetupError::McpKeyConflict { .. }));
@@ -310,26 +235,14 @@ mod tests {
         assert!(!is_ours("other:1.0", "srv"));
         assert!(!is_ours("srv-extra:1.0", "srv"));
 
-        let mut root = Map::new();
-        upsert_mcp_server(
-            &mut root,
-            &["mcpServers"],
-            "srv",
-            EntryStyle::Plain.build(&stdio(), "srv:0.9.0"),
-        );
+        let root = root_with("srv", EntryStyle::Plain.build(&stdio(), "srv:0.9.0"));
         // Upgrading from 0.9.0 to 1.0.0 must be allowed to overwrite our own entry.
         ensure_key_available_for_apply(&root, &["mcpServers"], "srv", "srv", "srv:1.0.0").unwrap();
     }
 
     #[test]
     fn custom_key_detected_by_command_basename() {
-        let mut root = Map::new();
-        upsert_mcp_server(
-            &mut root,
-            &["mcpServers"],
-            "handwritten",
-            serde_json::json!({"command": "/opt/bin/srv"}),
-        );
+        let root = root_with("handwritten", serde_json::json!({"command": "/opt/bin/srv"}));
         assert_eq!(
             find_custom_mcp_server_key(&root, &["mcpServers"], "srv", "C:\\tools\\SRV").as_deref(),
             Some("handwritten")
