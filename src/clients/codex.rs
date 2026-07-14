@@ -16,6 +16,7 @@ use crate::backup::backup_file_if_exists;
 use crate::client::{ContextFile, McpClient};
 use crate::error::{Result, SetupError};
 use crate::hints::{self, ClientDoc};
+use crate::json_merge::is_ours;
 use crate::manifest::{InstallManifest, MANIFEST_SCHEMA};
 use crate::types::{
     ApplyReport, INSTALL_ID_ENV_KEY, InstallPlan, RemoveReport, Scope, SetupContext, StatusReport,
@@ -207,7 +208,7 @@ fn ensure_key_available(doc: &DocumentMut, plan: &InstallPlan) -> Result<()> {
         return Ok(());
     };
     match read_install_id(entry) {
-        Some(id) if id == plan.install_id => Ok(()),
+        Some(id) if is_ours(&id, &plan.mcp_server_key) => Ok(()),
         found => Err(SetupError::McpKeyConflict {
             key: plan.mcp_server_key.clone(),
             expected: Some(plan.install_id.clone()),
@@ -295,11 +296,11 @@ fn remove_toml(path: &Path, plan: &InstallPlan, trust_manifest: bool) -> Result<
     };
 
     match (read_install_id(entry), trust_manifest) {
-        (Some(id), _) if id == plan.install_id => {}
+        (Some(id), _) if is_ours(&id, &plan.mcp_server_key) => {}
         (None, true) => {}
         (Some(id), _) => {
             return Err(SetupError::ManifestConflict(format!(
-                "refusing remove: codex key {:?} has install_id {id}, expected {}",
+                "refusing remove: codex key {:?} is owned by {id}, not by {}",
                 plan.mcp_server_key, plan.install_id
             )));
         }
@@ -352,13 +353,8 @@ impl McpClient for Codex {
         let home = ctx.home_dir();
         ensure_scope_ready(scope, home)?;
         let settings_path = config_path(scope, home);
-        let manifest_path = InstallManifest::manifest_path_for(
-            home,
-            ID,
-            &scope.slug()?,
-            &plan.mcp_server_key,
-            &plan.install_id,
-        );
+        let manifest_path =
+            InstallManifest::manifest_path_for(home, ID, &scope.slug()?, &plan.mcp_server_key);
 
         let (changed, backup_path, note) = match scope {
             Scope::User => match run_codex_mcp_add(plan) {
@@ -430,14 +426,10 @@ impl McpClient for Codex {
         let home = ctx.home_dir();
         ensure_scope_ready(scope, home)?;
         let settings_path = config_path(scope, home);
-        let manifest_path = InstallManifest::manifest_path_for(
-            home,
-            ID,
-            &scope.slug()?,
-            &plan.mcp_server_key,
-            &plan.install_id,
-        );
-        let manifest = InstallManifest::load(&manifest_path)?;
+        let scope_slug = scope.slug()?;
+        let manifest_path =
+            InstallManifest::manifest_path_for(home, ID, &scope_slug, &plan.mcp_server_key);
+        let manifest = InstallManifest::load_for(home, ID, &scope_slug, &plan.mcp_server_key)?;
         if let Some(ref m) = manifest {
             m.ensure_matches(&settings_path, plan)?;
         }
@@ -458,7 +450,7 @@ impl McpClient for Codex {
             ..RemoveReport::default()
         };
         hints::merge_remove_report(manifest.as_ref(), &mut report)?;
-        InstallManifest::remove_file(&manifest_path)?;
+        InstallManifest::remove_for(home, ID, &scope_slug, &plan.mcp_server_key)?;
         Ok(report)
     }
 
@@ -470,14 +462,11 @@ impl McpClient for Codex {
     ) -> Result<StatusReport> {
         let home = ctx.home_dir();
         let settings_path = config_path(scope, home);
-        let manifest_path = InstallManifest::manifest_path_for(
-            home,
-            ID,
-            &scope.slug()?,
-            &plan.mcp_server_key,
-            &plan.install_id,
-        );
-        let manifest = InstallManifest::load(&manifest_path)?.is_some();
+        let scope_slug = scope.slug()?;
+        let manifest_path =
+            InstallManifest::manifest_path_for(home, ID, &scope_slug, &plan.mcp_server_key);
+        let manifest =
+            InstallManifest::load_for(home, ID, &scope_slug, &plan.mcp_server_key)?.is_some();
         let host_detected = match scope {
             Scope::User => codex_home_dir(home).exists(),
             Scope::Project(root) => root.is_dir(),
@@ -507,13 +496,20 @@ impl McpClient for Codex {
         report.config_entry = entry_present;
         report.found_install_id = found.clone();
         // A manifest with no TOML entry means `codex mcp add` took it into Codex's own registry.
-        report.installed =
-            found.as_deref() == Some(plan.install_id.as_str()) || (manifest && !entry_present);
+        report.installed = found
+            .as_deref()
+            .is_some_and(|id| is_ours(id, &plan.mcp_server_key))
+            || (manifest && !entry_present);
         report.note = match found {
-            Some(id) if id == plan.install_id => (!manifest)
-                .then(|| "config entry present, manifest missing".to_string()),
+            Some(id) if id == plan.install_id => {
+                (!manifest).then(|| "config entry present, manifest missing".to_string())
+            }
+            Some(id) if is_ours(&id, &plan.mcp_server_key) => Some(format!(
+                "installed by {id:?} (this build is {:?})",
+                plan.install_id
+            )),
             Some(id) => Some(format!(
-                "key exists but install_id differs (found {id:?}, expected {:?})",
+                "key exists but is owned by {id:?}, not by {:?}",
                 plan.install_id
             )),
             None if entry_present => {

@@ -1,11 +1,16 @@
 //! Sidecar manifest under `~/.mcp-setup/manifests/`: records what we installed, so `uninstall`
 //! stays precise months later even if the user's config has drifted.
+//!
+//! One manifest per `(client, scope, server key)` — which is exactly the uniqueness of a config
+//! entry. The file name deliberately does **not** carry the version: an upgraded server must still
+//! find (and be able to clean up) what its previous version installed.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, SetupError};
+use crate::json_merge::is_ours;
 use crate::types::{InstallPlan, StdioMcpEntry};
 
 pub const MANIFEST_SCHEMA: u32 = 2;
@@ -23,7 +28,7 @@ pub struct InstallManifest {
     #[serde(default)]
     pub project_root: Option<PathBuf>,
     /// Context file that received our managed Markdown block, if any.
-    /// The alias keeps manifests written by pre-crate versions readable.
+    /// The alias keeps manifests written before the crate extraction readable.
     #[serde(default, alias = "second_level_qwen_md")]
     pub hints_file: Option<PathBuf>,
     /// Marker token of that block (derived from key + install id).
@@ -31,31 +36,85 @@ pub struct InstallManifest {
     pub hints_marker: Option<String>,
 }
 
+fn sanitize(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 impl InstallManifest {
-    pub fn manifest_path_for(
+    fn dir(home: &Path) -> PathBuf {
+        home.join(".mcp-setup").join("manifests")
+    }
+
+    pub fn manifest_path_for(home: &Path, client: &str, scope: &str, mcp_server_key: &str) -> PathBuf {
+        Self::dir(home).join(format!(
+            "{}__{}__{}.json",
+            sanitize(client),
+            sanitize(scope),
+            sanitize(mcp_server_key)
+        ))
+    }
+
+    /// Manifests written before the file name dropped the install id: `<client>__<scope>__<key>__<id>.json`.
+    /// Without this, upgrading the server would orphan the old manifest and `uninstall` would lose
+    /// track of the Markdown block it has to remove.
+    fn legacy_path(home: &Path, client: &str, scope: &str, mcp_server_key: &str) -> Option<PathBuf> {
+        let prefix = format!(
+            "{}__{}__{}__",
+            sanitize(client),
+            sanitize(scope),
+            sanitize(mcp_server_key)
+        );
+        let mut found: Vec<PathBuf> = std::fs::read_dir(Self::dir(home))
+            .ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".json"))
+            })
+            .collect();
+        found.sort();
+        found.pop()
+    }
+
+    /// Load the manifest for this (client, scope, key), falling back to a legacy file.
+    pub fn load_for(
         home: &Path,
         client: &str,
         scope: &str,
         mcp_server_key: &str,
-        install_id: &str,
-    ) -> PathBuf {
-        let safe: String = install_id
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        home.join(".mcp-setup")
-            .join("manifests")
-            .join(format!("{client}__{scope}__{mcp_server_key}__{safe}.json"))
+    ) -> Result<Option<Self>> {
+        let path = Self::manifest_path_for(home, client, scope, mcp_server_key);
+        if let Some(m) = Self::load(&path)? {
+            return Ok(Some(m));
+        }
+        match Self::legacy_path(home, client, scope, mcp_server_key) {
+            Some(legacy) => Self::load(&legacy),
+            None => Ok(None),
+        }
     }
 
-    /// A manifest that points somewhere else than the plan means the caller is about to delete
-    /// the wrong thing — refuse rather than guess.
+    /// Delete the manifest for this (client, scope, key), including any legacy file.
+    pub fn remove_for(home: &Path, client: &str, scope: &str, mcp_server_key: &str) -> Result<()> {
+        Self::remove_file(&Self::manifest_path_for(home, client, scope, mcp_server_key))?;
+        if let Some(legacy) = Self::legacy_path(home, client, scope, mcp_server_key) {
+            Self::remove_file(&legacy)?;
+        }
+        Ok(())
+    }
+
+    /// A manifest pointing somewhere else than the plan means the caller is about to delete the
+    /// wrong thing — refuse rather than guess. The install id only has to be *ours* (same server
+    /// key), not identical: the entry may have been written by an earlier version.
     pub fn ensure_matches(&self, settings_path: &Path, plan: &InstallPlan) -> Result<()> {
         if self.settings_path != settings_path {
             return Err(SetupError::ManifestConflict(format!(
@@ -69,10 +128,10 @@ impl InstallManifest {
                 self.mcp_server_key, plan.mcp_server_key
             )));
         }
-        if self.install_id != plan.install_id {
+        if !is_ours(&self.install_id, &plan.mcp_server_key) {
             return Err(SetupError::ManifestConflict(format!(
-                "manifest install_id {:?} differs from plan {:?}",
-                self.install_id, plan.install_id
+                "manifest install_id {:?} is not owned by {:?}",
+                self.install_id, plan.mcp_server_key
             )));
         }
         Ok(())

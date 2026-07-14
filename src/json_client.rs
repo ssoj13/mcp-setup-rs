@@ -9,8 +9,8 @@ use crate::error::{Result, SetupError};
 use crate::hints::{self, ClientDoc};
 use crate::json_merge::{
     EntryStyle, ensure_key_available_for_apply, find_custom_mcp_server_key,
-    mcp_install_id_from_value, read_root_object, remove_mcp_server, servers_at, upsert_mcp_server,
-    write_root_object,
+    is_ours, mcp_install_id_from_value, read_root_object, remove_mcp_server, servers_at,
+    upsert_mcp_server, write_root_object,
 };
 use crate::manifest::{InstallManifest, MANIFEST_SCHEMA};
 use crate::types::{
@@ -62,7 +62,6 @@ impl JsonClient {
             self.id,
             &scope.slug()?,
             &plan.mcp_server_key,
-            &plan.install_id,
         ))
     }
 
@@ -91,11 +90,16 @@ impl JsonClient {
         s
     }
 
+    /// Nothing left in the config (already gone, or never written): still clean up our Markdown
+    /// block and manifest so the uninstall is complete.
     fn no_entry_remove(
         &self,
         manifest: &Option<InstallManifest>,
         manifest_path: &Path,
         settings_path: PathBuf,
+        home: &Path,
+        scope_slug: &str,
+        key: &str,
     ) -> Result<RemoveReport> {
         let mut report = RemoveReport {
             client: self.id,
@@ -104,7 +108,7 @@ impl JsonClient {
             ..RemoveReport::default()
         };
         hints::merge_remove_report(manifest.as_ref(), &mut report)?;
-        InstallManifest::remove_file(manifest_path)?;
+        InstallManifest::remove_for(home, self.id, scope_slug, key)?;
         Ok(report)
     }
 }
@@ -138,6 +142,7 @@ impl McpClient for JsonClient {
         ensure_key_available_for_apply(
             &root,
             self.parent_path,
+            &plan.mcp_server_key,
             &plan.mcp_server_key,
             &plan.install_id,
         )?;
@@ -203,7 +208,9 @@ impl McpClient for JsonClient {
 
         let settings_path = self.config_path(scope, home)?;
         let manifest_path = self.manifest_path(ctx, scope, plan)?;
-        let manifest = InstallManifest::load(&manifest_path)?;
+        let scope_slug = scope.slug()?;
+        let manifest =
+            InstallManifest::load_for(home, self.id, &scope_slug, &plan.mcp_server_key)?;
 
         if let Some(ref m) = manifest {
             m.ensure_matches(&settings_path, plan)?;
@@ -214,11 +221,19 @@ impl McpClient for JsonClient {
             .and_then(|servers| servers.get(&plan.mcp_server_key))
             .cloned();
         let Some(existing) = existing else {
-            return self.no_entry_remove(&manifest, &manifest_path, settings_path);
+            return self.no_entry_remove(
+                &manifest,
+                &manifest_path,
+                settings_path,
+                home,
+                &scope_slug,
+                &plan.mcp_server_key,
+            );
         };
 
         match mcp_install_id_from_value(&existing) {
-            Some(id) if id == plan.install_id => {
+            // Any version of *our* server is ours to remove — see `is_ours`.
+            Some(id) if is_ours(&id, &plan.mcp_server_key) => {
                 let backup_path = backup_file_if_exists(&settings_path)?;
                 let removed =
                     remove_mcp_server(&mut root, self.parent_path, &plan.mcp_server_key);
@@ -233,11 +248,11 @@ impl McpClient for JsonClient {
                     ..RemoveReport::default()
                 };
                 hints::merge_remove_report(manifest.as_ref(), &mut report)?;
-                InstallManifest::remove_file(&manifest_path)?;
+                InstallManifest::remove_for(home, self.id, &scope_slug, &plan.mcp_server_key)?;
                 Ok(report)
             }
             Some(id) => Err(SetupError::ManifestConflict(format!(
-                "MCP key {:?} has install_id {id:?}, expected {:?} — refusing to delete",
+                "MCP key {:?} is owned by {id:?}, not by {:?} — refusing to delete",
                 plan.mcp_server_key, plan.install_id
             ))),
             None => Err(SetupError::NotOurInstall {
@@ -256,7 +271,9 @@ impl McpClient for JsonClient {
         let home = ctx.home_dir();
         let settings_path = self.config_path(scope, home)?;
         let manifest_path = self.manifest_path(ctx, scope, plan)?;
-        let manifest = InstallManifest::load(&manifest_path)?.is_some();
+        let manifest =
+            InstallManifest::load_for(home, self.id, &scope.slug()?, &plan.mcp_server_key)?
+                .is_some();
 
         let host_detected = match scope {
             Scope::User => (self.user_marker)(home).exists(),
@@ -290,7 +307,9 @@ impl McpClient for JsonClient {
         let found = entry.and_then(mcp_install_id_from_value);
 
         report.config_entry = entry.is_some();
-        report.installed = found.as_deref() == Some(plan.install_id.as_str());
+        report.installed = found
+            .as_deref()
+            .is_some_and(|id| is_ours(id, &plan.mcp_server_key));
         report.found_install_id = found.clone();
 
         if !report.config_entry
@@ -310,10 +329,15 @@ impl McpClient for JsonClient {
         }
 
         report.note = match found {
-            Some(id) if id == plan.install_id => (!manifest)
-                .then(|| "config entry present, manifest missing".to_string()),
+            Some(id) if id == plan.install_id => {
+                (!manifest).then(|| "config entry present, manifest missing".to_string())
+            }
+            // Ours, but written by another version of this server: install will upgrade it.
+            Some(id) if is_ours(&id, &plan.mcp_server_key) => {
+                Some(format!("installed by {id:?} (this build is {:?})", plan.install_id))
+            }
             Some(id) => Some(format!(
-                "key exists but install_id differs (found {id:?}, expected {:?})",
+                "key exists but is owned by {id:?}, not by {:?}",
                 plan.install_id
             )),
             None if entry.is_some() => {

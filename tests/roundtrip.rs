@@ -112,6 +112,39 @@ fn project_scope_writes_into_the_project_tree() {
     }
 }
 
+/// A version bump changes the install id. The new build must still recognise the entry (and the
+/// manifest) written by the old one — otherwise upgrading would leave an entry nobody can remove.
+#[test]
+fn a_newer_version_upgrades_and_can_remove_the_older_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    make_agent_dirs(home);
+    let ctx = SetupContext::from_home(home.to_path_buf()).unwrap();
+    let docs = HintDocs::new(["## demo\n\nUse `{{MCP_SERVER_KEY}}` for X."]);
+
+    let old = HostSpec::new(KEY, format!("{KEY}:1.0.0"), "/opt/bin/demo-mcp").with_docs(docs.clone());
+    let new =
+        HostSpec::new(KEY, format!("{KEY}:2.0.0"), "/opt/bin/demo-mcp-v2").with_docs(docs.clone());
+
+    for client in clients::all() {
+        host::install(&ctx, client, &Scope::User, &old).unwrap();
+
+        let upgraded = host::install(&ctx, client, &Scope::User, &new)
+            .unwrap_or_else(|e| panic!("{} upgrade: {e}", client.id()));
+        assert!(upgraded.changed, "{}: upgrade must rewrite", client.id());
+        let raw = std::fs::read_to_string(&upgraded.settings_path).unwrap();
+        assert!(raw.contains("2.0.0"), "{}: still on the old install id", client.id());
+
+        let status = host::status(&ctx, client, &Scope::User, &new).unwrap();
+        assert!(status.installed, "{}", client.id());
+
+        let removed = host::uninstall(&ctx, client, &Scope::User, &new).unwrap();
+        assert!(removed.removed, "{}: upgraded entry must be removable", client.id());
+        let raw = std::fs::read_to_string(&upgraded.settings_path).unwrap();
+        assert!(!raw.contains(KEY), "{}: entry left behind", client.id());
+    }
+}
+
 #[test]
 fn refuses_to_overwrite_a_hand_written_entry() {
     let tmp = tempfile::tempdir().unwrap();

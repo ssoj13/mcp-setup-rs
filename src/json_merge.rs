@@ -182,12 +182,23 @@ pub fn find_custom_mcp_server_key(
         .map(|(key, _)| key.clone())
 }
 
-/// We only ever overwrite an entry that is already ours (same install id). Anything else is a
-/// conflict the user must resolve — silently clobbering a hand-written entry would be theft.
+/// An install id is `<server_key>:<version>`. Ownership is decided by the **server key**, not the
+/// whole id: otherwise a version bump would leave behind an entry we could neither overwrite on
+/// upgrade nor delete on uninstall, because the recorded id no longer matches.
+pub fn is_ours(install_id: &str, server_key: &str) -> bool {
+    install_id == server_key
+        || install_id
+            .split_once(':')
+            .is_some_and(|(owner, _)| owner == server_key)
+}
+
+/// We only ever overwrite an entry that is already ours. Anything else is a conflict for the user
+/// to resolve — silently clobbering a hand-written entry would be theft.
 pub fn ensure_key_available_for_apply(
     root: &Map<String, Value>,
     parent_path: &[&str],
     key: &str,
+    server_key: &str,
     desired_install_id: &str,
 ) -> Result<()> {
     let Some(servers) = servers_at(root, parent_path) else {
@@ -197,7 +208,7 @@ pub fn ensure_key_available_for_apply(
         return Ok(());
     };
     match mcp_install_id_from_value(existing) {
-        Some(id) if id == desired_install_id => Ok(()),
+        Some(id) if is_ours(&id, server_key) => Ok(()),
         found => Err(SetupError::McpKeyConflict {
             key: key.to_string(),
             expected: Some(desired_install_id.to_string()),
@@ -279,8 +290,27 @@ mod tests {
     fn apply_refuses_to_clobber_foreign_entry() {
         let mut root = Map::new();
         upsert_mcp_server(&mut root, &["mcpServers"], "srv", serde_json::json!({"command": "x"}));
-        let err = ensure_key_available_for_apply(&root, &["mcpServers"], "srv", "id1").unwrap_err();
+        let err = ensure_key_available_for_apply(&root, &["mcpServers"], "srv", "srv", "srv:1.0")
+            .unwrap_err();
         assert!(matches!(err, SetupError::McpKeyConflict { .. }));
+    }
+
+    #[test]
+    fn our_own_entry_from_an_older_version_is_still_ours() {
+        assert!(is_ours("srv:0.9.0", "srv"));
+        assert!(is_ours("srv", "srv"));
+        assert!(!is_ours("other:1.0", "srv"));
+        assert!(!is_ours("srv-extra:1.0", "srv"));
+
+        let mut root = Map::new();
+        upsert_mcp_server(
+            &mut root,
+            &["mcpServers"],
+            "srv",
+            EntryStyle::Plain.build(&stdio(), "srv:0.9.0"),
+        );
+        // Upgrading from 0.9.0 to 1.0.0 must be allowed to overwrite our own entry.
+        ensure_key_available_for_apply(&root, &["mcpServers"], "srv", "srv", "srv:1.0.0").unwrap();
     }
 
     #[test]
