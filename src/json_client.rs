@@ -7,10 +7,7 @@ use crate::backup::backup_file_if_exists;
 use crate::client::{ContextFile, McpClient};
 use crate::error::{Result, SetupError};
 use crate::hints::{self, ClientDoc};
-use crate::json_merge::{
-    EntryStyle, ensure_key_available_for_apply, find_custom_mcp_server_key, is_ours,
-    mcp_install_id_from_value, servers_at,
-};
+use crate::json_merge::{EntryStyle, ensure_key_available_for_apply, find_custom_mcp_server_key, is_ours, mcp_command_from_value, mcp_install_id_from_value, servers_at};
 use crate::jsonc::{read_root_object, remove_in_file, upsert_in_file};
 use crate::manifest::{InstallManifest, MANIFEST_SCHEMA};
 use crate::types::{
@@ -320,6 +317,13 @@ impl McpClient for JsonClient {
             .as_deref()
             .is_some_and(|id| is_ours(id, &plan.mcp_server_key));
         report.found_install_id = found.clone();
+
+        // Read back the command the config actually names and check it still launches. An entry
+        // can carry our key and our install id yet point at a binary that no longer exists.
+        if let Some(cmd) = entry.and_then(mcp_command_from_value) {
+            report.stored_command = Some(cmd.to_string());
+            report.command_resolves = Some(crate::host::command_resolves(cmd));
+        }
 
         if !report.config_entry
             && let Some(custom_key) = find_custom_mcp_server_key(

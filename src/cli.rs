@@ -259,8 +259,14 @@ fn remove_row(label: &str, res: crate::error::Result<RemoveReport>) -> Row {
 fn status_row(label: &str, res: crate::error::Result<StatusReport>) -> Row {
     match res {
         Ok(r) => {
+            // An entry we own whose command no longer resolves is *broken*, not installed:
+            // the agent will fail to spawn it. Reported as not-ok so a sweep's exit code and a
+            // CI check both notice, and `install` is named as the repair.
+            let dangling = r.command_resolves == Some(false);
             let state = if !r.host_detected {
                 "not detected"
+            } else if r.installed && dangling {
+                "broken"
             } else if r.installed {
                 "installed"
             } else if r.custom_installed {
@@ -270,15 +276,22 @@ fn status_row(label: &str, res: crate::error::Result<StatusReport>) -> Row {
             } else {
                 "not installed"
             };
+            let broken_detail = (r.host_detected && dangling).then(|| {
+                format!(
+                    "; command={:?} does not resolve — re-run `install` to repair",
+                    r.stored_command.as_deref().unwrap_or_default()
+                )
+            });
             Row {
                 target: label.to_string(),
                 status: state.to_string(),
-                ok: true,
+                ok: state != "broken",
                 detail: format!(
-                    "scope={}; config={}; manifest={}{}",
+                    "scope={}; config={}; manifest={}{}{}",
                     r.scope,
                     r.settings_path.display(),
                     r.manifest,
+                    broken_detail.unwrap_or_default(),
                     r.note.map(|n| format!("; note={n}")).unwrap_or_default(),
                 ),
             }

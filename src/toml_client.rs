@@ -294,13 +294,19 @@ fn remove_toml(
     Ok(true)
 }
 
-fn read_toml_status(client: &TomlClient, path: &Path, key: &str) -> Result<(bool, Option<String>)> {
+/// `(entry present, install id, command)` for `key`. The command comes back so `status` can
+/// check that what the config names is still launchable.
+fn read_toml_status(
+    client: &TomlClient,
+    path: &Path,
+    key: &str,
+) -> Result<(bool, Option<String>, Option<String>)> {
     if !path.exists() {
-        return Ok((false, None));
+        return Ok((false, None, None));
     }
     let raw = std::fs::read_to_string(path).map_err(|e| SetupError::io(path.to_path_buf(), e))?;
     if raw.trim().is_empty() {
-        return Ok((false, None));
+        return Ok((false, None, None));
     }
     let doc = parse_doc(client, path, &raw)?;
     let entry = doc
@@ -308,7 +314,11 @@ fn read_toml_status(client: &TomlClient, path: &Path, key: &str) -> Result<(bool
         .and_then(Item::as_table)
         .and_then(|t| t.get(key))
         .and_then(Item::as_table);
-    Ok((entry.is_some(), entry.and_then(read_install_id)))
+    let command = entry
+        .and_then(|t| t.get("command"))
+        .and_then(Item::as_str)
+        .map(ToString::to_string);
+    Ok((entry.is_some(), entry.and_then(read_install_id), command))
 }
 
 // --- client ---------------------------------------------------------------------------------
@@ -504,9 +514,14 @@ impl McpClient for TomlClient {
             return Ok(report);
         }
 
-        let (entry_present, found) = read_toml_status(self, &settings_path, &plan.mcp_server_key)?;
+        let (entry_present, found, stored_command) =
+            read_toml_status(self, &settings_path, &plan.mcp_server_key)?;
         report.config_entry = entry_present;
         report.found_install_id = found.clone();
+        if let Some(cmd) = stored_command {
+            report.command_resolves = Some(crate::host::command_resolves(&cmd));
+            report.stored_command = Some(cmd);
+        }
         // A manifest with no TOML entry means the agent's own CLI took it into its registry.
         report.installed = found
             .as_deref()
