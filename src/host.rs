@@ -28,6 +28,8 @@ pub struct HostSpec {
     pub env: BTreeMap<String, String>,
     pub hints: HintsConfig,
     pub docs: HintDocs,
+    /// See [`InstallPlan::force`]. Off by default.
+    pub force: bool,
 }
 
 impl HostSpec {
@@ -66,7 +68,15 @@ impl HostSpec {
             env: BTreeMap::new(),
             hints: HintsConfig::default(),
             docs: HintDocs::default(),
+            force: false,
         }
+    }
+
+    /// Let `install` overwrite an entry under our key that carries no install-id marker of ours
+    /// (a hand-written one). See [`InstallPlan::force`] for why this is opt-in.
+    pub fn with_force(mut self, force: bool) -> Self {
+        self.force = force;
+        self
     }
 
     pub fn with_args<I, S>(mut self, args: I) -> Self
@@ -112,6 +122,7 @@ impl HostSpec {
             },
             hints: self.hints.clone(),
             docs: self.docs.clone(),
+            force: self.force,
         })
     }
 }

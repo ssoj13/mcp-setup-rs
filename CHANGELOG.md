@@ -25,6 +25,18 @@ is a resync those hosts need to pick up.
   legal for `CreateProcess` but not universally understood by the Node / Python launchers that
   read these files.
 
+### Added
+
+- **`install --force` takes over an entry we do not own.** Without it, `install` refuses when the
+  key already holds a hand-written entry (what `status` calls `conflict`) — silently replacing
+  someone's own configuration is worse than failing loudly, so the refusal stays the default.
+  `--force` is the explicit "this key is mine now": the previous content goes to a timestamped
+  backup first, and the apply report carries `overwrote an unmanaged entry (--force)` so the
+  takeover is never silent. Both the JSON and TOML ownership guards honour it. Library callers
+  use `HostSpec::with_force(true)`.
+  `uninstall` is deliberately *not* covered: refusing to delete an entry we never created is a
+  different risk from refusing to overwrite one.
+
 ### Changed
 
 - **`cli::run` returns `CliResult<Outcome>` instead of `CliResult<()>`.** *Breaking for
