@@ -113,8 +113,7 @@ fn resolve_clients(args: &TargetArgs) -> CliResult<Vec<&'static dyn McpClient>> 
     }
     let mut out: Vec<&'static dyn McpClient> = Vec::new();
     for name in &args.clients {
-        let client =
-            clients::by_id(name).ok_or_else(|| SetupError::UnknownClient(name.clone()))?;
+        let client = clients::by_id(name).ok_or_else(|| SetupError::UnknownClient(name.clone()))?;
         if !out.iter().any(|c| c.id() == client.id()) {
             out.push(client);
         }
@@ -123,7 +122,11 @@ fn resolve_clients(args: &TargetArgs) -> CliResult<Vec<&'static dyn McpClient>> 
 }
 
 /// CLI overrides applied on top of what the host declared.
-fn effective_spec(base: &HostSpec, target: &TargetArgs, install: Option<&InstallArgs>) -> CliResult<HostSpec> {
+fn effective_spec(
+    base: &HostSpec,
+    target: &TargetArgs,
+    install: Option<&InstallArgs>,
+) -> CliResult<HostSpec> {
     let mut spec = base.clone();
     if let Some(key) = &target.server_key {
         spec.server_key = key.clone();

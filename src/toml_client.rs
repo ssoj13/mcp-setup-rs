@@ -105,7 +105,10 @@ fn trim(s: &str, max: usize) -> String {
     if t.chars().count() <= max {
         return t.to_string();
     }
-    format!("{}…", t.chars().take(max.saturating_sub(1)).collect::<String>())
+    format!(
+        "{}…",
+        t.chars().take(max.saturating_sub(1)).collect::<String>()
+    )
 }
 
 fn fallback_note(client: &TomlClient, outcome: &CliOutcome, path: &Path) -> Option<String> {
@@ -129,7 +132,10 @@ fn fallback_note(client: &TomlClient, outcome: &CliOutcome, path: &Path) -> Opti
 /// Both paths failed: surface the TOML error *and* why the CLI could not help, so the user is not
 /// left guessing which half broke.
 fn apply_error(client: &TomlClient, toml_err: SetupError, cli: &CliOutcome) -> SetupError {
-    let mut detail = format!("could not update {}'s config.toml: {toml_err}", client.label);
+    let mut detail = format!(
+        "could not update {}'s config.toml: {toml_err}",
+        client.label
+    );
     match cli {
         CliOutcome::FailedOutput(out) => {
             let stderr = trim(&String::from_utf8_lossy(&out.stderr), 600);
@@ -450,8 +456,7 @@ impl McpClient for TomlClient {
         let scope_slug = scope.slug()?;
         let manifest_path =
             InstallManifest::manifest_path_for(home, self.id, &scope_slug, &plan.mcp_server_key);
-        let manifest =
-            InstallManifest::load_for(home, self.id, &scope_slug, &plan.mcp_server_key)?;
+        let manifest = InstallManifest::load_for(home, self.id, &scope_slug, &plan.mcp_server_key)?;
         if let Some(ref m) = manifest {
             m.ensure_matches(&settings_path, plan)?;
         }
@@ -539,9 +544,9 @@ impl McpClient for TomlClient {
                 "key exists but is owned by {id:?}, not by {:?}",
                 plan.install_id
             )),
-            None if entry_present => {
-                Some(format!("key exists but {INSTALL_ID_ENV_KEY} marker is missing"))
-            }
+            None if entry_present => Some(format!(
+                "key exists but {INSTALL_ID_ENV_KEY} marker is missing"
+            )),
             None if manifest => {
                 Some("manifest present; the agent's own registry may hold the entry".to_string())
             }

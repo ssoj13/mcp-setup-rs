@@ -41,9 +41,16 @@ impl HostSpec {
     ///   1. `$CARGO_HOME/bin/<name>` (default `~/.cargo/bin`) — the stable install location,
     ///   2. the first `<name>` on `PATH`,
     ///   3. the running executable, as a last resort for a checkout with nothing installed.
-    pub fn from_current_exe(server_key: impl Into<String>, install_id: impl Into<String>) -> Result<Self> {
+    pub fn from_current_exe(
+        server_key: impl Into<String>,
+        install_id: impl Into<String>,
+    ) -> Result<Self> {
         let exe = std::env::current_exe().map_err(|e| SetupError::io(PathBuf::new(), e))?;
-        Ok(Self::new(server_key, install_id, resolve_installed_exe(&exe)))
+        Ok(Self::new(
+            server_key,
+            install_id,
+            resolve_installed_exe(&exe),
+        ))
     }
 
     pub fn new(
@@ -77,10 +84,7 @@ impl HostSpec {
         K: Into<String>,
         V: Into<String>,
     {
-        self.env = env
-            .into_iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect();
+        self.env = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         self
     }
 
@@ -218,8 +222,10 @@ pub fn command_resolves(command: &str) -> bool {
         return false;
     }
     let p = Path::new(command);
-    let path_shaped =
-        p.is_absolute() || command.contains('/') || command.contains('\\') || p.components().count() > 1;
+    let path_shaped = p.is_absolute()
+        || command.contains('/')
+        || command.contains('\\')
+        || p.components().count() > 1;
 
     if !path_shaped {
         return find_on_path(command).is_some();
@@ -353,7 +359,11 @@ mod resolve_tests {
             }
         }
 
-        assert_eq!(got, normalize_path(&installed_in_bin), "installed copy must win");
+        assert_eq!(
+            got,
+            normalize_path(&installed_in_bin),
+            "installed copy must win"
+        );
     }
 
     /// With nothing installed we still produce a usable entry rather than failing.
