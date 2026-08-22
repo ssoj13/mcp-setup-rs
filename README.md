@@ -29,8 +29,11 @@ struct Cli {
 }
 
 if let Some(cmd) = &cli.setup {
-    mcp_setup::cli::run(cmd, &spec)?;   // install / uninstall / status + results table
-    return Ok(());
+    // install / uninstall / status + results table. A client that is broken or unreachable
+    // comes back as `Outcome::SomeFailed`, not an error: the table already said so, so turn
+    // it into an exit code instead of printing an error chain over it.
+    let outcome = mcp_setup::cli::run(cmd, &spec)?;
+    std::process::exit(outcome.exit_code());
 }
 ```
 
