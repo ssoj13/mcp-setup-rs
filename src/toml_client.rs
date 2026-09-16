@@ -5,10 +5,11 @@
 //! Codex does (`codex mcp add`), Grok does not. So the agent is data; this file is the logic.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use toml_edit::{Array, DocumentMut, Item, Table, Value as TomlVal};
 
+use crate::agent_cli::agent_command;
 use crate::backup::backup_file_if_exists;
 use crate::client::{ContextFile, McpClient};
 use crate::error::{Result, SetupError};
@@ -50,17 +51,6 @@ enum CliOutcome {
     Succeeded,
     FailedOutput(std::process::Output),
     FailedSpawn(std::io::Error),
-}
-
-fn agent_command(program: &str) -> Command {
-    // On Windows these agents ship as `.cmd` shims, which CreateProcess cannot exec directly.
-    if cfg!(windows) {
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg(program);
-        c
-    } else {
-        Command::new(program)
-    }
 }
 
 fn run_cli_add(program: Option<&str>, plan: &InstallPlan) -> CliOutcome {

@@ -43,6 +43,7 @@
 //! With the `cli` feature (on by default), [`cli::SetupCommand`] gives a host binary ready-made
 //! `install` / `uninstall` / `status` subcommands with a results table.
 
+mod agent_cli;
 mod backup;
 mod json_client;
 mod json_merge;
@@ -57,6 +58,7 @@ pub mod error;
 pub mod hints;
 pub mod host;
 pub mod marked_md;
+pub mod plugin;
 pub mod types;
 
 #[cfg(feature = "cli")]
@@ -68,6 +70,7 @@ pub use error::{Result, SetupError};
 pub use host::{HostSpec, install, status, uninstall};
 pub use json_client::JsonClient;
 pub use json_merge::EntryStyle;
+pub use plugin::{PluginCli, PluginSpec};
 pub use toml_client::TomlClient;
 pub use types::{
     ApplyReport, HintsConfig, INSTALL_ID_ENV_KEY, InstallPlan, RemoveReport, Scope, SetupContext,

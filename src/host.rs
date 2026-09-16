@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use crate::client::McpClient;
 use crate::docs::HintDocs;
 use crate::error::{Result, SetupError};
+use crate::plugin::{self, PluginSpec};
 use crate::types::{
+    Channel,
     ApplyReport, HintsConfig, InstallPlan, RemoveReport, Scope, SetupContext, StatusReport,
     StdioMcpEntry,
 };
@@ -30,6 +32,12 @@ pub struct HostSpec {
     pub docs: HintDocs,
     /// See [`InstallPlan::force`]. Off by default.
     pub force: bool,
+    /// The plugin this server ships inside, when it ships inside one.
+    ///
+    /// Set it and a host with a plugin manager installs the whole plugin
+    /// instead of a lone MCP entry - see [`crate::plugin`] for why that is the
+    /// better channel, and why writing both would register the server twice.
+    pub plugin: Option<PluginSpec>,
 }
 
 impl HostSpec {
@@ -69,7 +77,14 @@ impl HostSpec {
             hints: HintsConfig::default(),
             docs: HintDocs::default(),
             force: false,
+            plugin: None,
         }
+    }
+
+    /// Declare the plugin this server ships inside.
+    pub fn with_plugin(mut self, plugin: PluginSpec) -> Self {
+        self.plugin = Some(plugin);
+        self
     }
 
     /// Let `install` overwrite an entry under our key that carries no install-id marker of ours
@@ -277,6 +292,17 @@ pub fn install(
     spec: &HostSpec,
 ) -> Result<ApplyReport> {
     check_scope(client, scope)?;
+    if let Some(cli) = plugin::applies(client.id(), scope, spec.plugin.as_ref()) {
+        let plugin = spec.plugin.as_ref().expect("applies checked it");
+        let note = plugin::apply(&cli, plugin)?;
+        return Ok(ApplyReport {
+            channel: Channel::Plugin,
+            client: client.label(),
+            changed: true,
+            note: Some(note),
+            ..Default::default()
+        });
+    }
     client.apply(ctx, scope, &spec.plan()?)
 }
 
@@ -287,6 +313,15 @@ pub fn uninstall(
     spec: &HostSpec,
 ) -> Result<RemoveReport> {
     check_scope(client, scope)?;
+    if let Some(cli) = plugin::applies(client.id(), scope, spec.plugin.as_ref()) {
+        let plugin = spec.plugin.as_ref().expect("applies checked it");
+        return Ok(RemoveReport {
+            channel: Channel::Plugin,
+            client: client.label(),
+            removed: plugin::remove(&cli, plugin)?,
+            ..Default::default()
+        });
+    }
     client.remove(ctx, scope, &spec.plan()?)
 }
 
@@ -297,6 +332,22 @@ pub fn status(
     spec: &HostSpec,
 ) -> Result<StatusReport> {
     check_scope(client, scope)?;
+    if let Some(cli) = plugin::applies(client.id(), scope, spec.plugin.as_ref()) {
+        let plugin = spec.plugin.as_ref().expect("applies checked it");
+        // `None` means the plugin manager could not be run at all. That is not
+        // "not installed", so it is reported as an undetected host rather than
+        // as a confident negative.
+        let found = plugin::installed(&cli, plugin);
+        return Ok(StatusReport {
+            channel: Channel::Plugin,
+            client: client.label(),
+            scope: scope.name().to_string(),
+            host_detected: found.is_some(),
+            installed: found.unwrap_or(false),
+            note: Some(format!("plugin via `{} plugin`", cli.program)),
+            ..Default::default()
+        });
+    }
     client.status(ctx, scope, &spec.plan()?)
 }
 

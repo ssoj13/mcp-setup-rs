@@ -151,8 +151,26 @@ pub struct InstallPlan {
     pub force: bool,
 }
 
+/// Which channel a report is about.
+///
+/// A row saying "ok" means something different for each: an MCP entry was
+/// written into a config file, or a whole plugin was handed to the host's own
+/// plugin manager. Without this the table would claim a config file was edited
+/// when none was touched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// One entry in the agent's MCP config file.
+    #[default]
+    Mcp,
+    /// A whole plugin, installed by the host's plugin manager.
+    Plugin,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ApplyReport {
+    #[serde(default)]
+    pub channel: Channel,
     pub client: &'static str,
     pub settings_path: PathBuf,
     pub backup_path: Option<PathBuf>,
@@ -169,6 +187,8 @@ pub struct ApplyReport {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct RemoveReport {
+    #[serde(default)]
+    pub channel: Channel,
     pub client: &'static str,
     pub settings_path: PathBuf,
     pub manifest_path: PathBuf,
@@ -181,6 +201,8 @@ pub struct RemoveReport {
 /// Read-only view of one client/scope registration.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct StatusReport {
+    #[serde(default)]
+    pub channel: Channel,
     pub client: &'static str,
     pub scope: String,
     pub settings_path: PathBuf,
