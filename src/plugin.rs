@@ -23,7 +23,10 @@
 //! and is asked about it - `status` runs `plugin list` rather than guessing from
 //! a file. Removing is likewise the host's job.
 
+use std::fs::File;
+use std::path::Path;
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use crate::agent_cli::agent_command;
 use crate::error::{Result, SetupError};
@@ -108,29 +111,119 @@ fn failed(cli: &PluginCli, what: &str, detail: String) -> SetupError {
     }
 }
 
-/// Run one `<program> plugin ...` invocation and return its stderr on failure.
-fn run(cli: &PluginCli, args: &[&str]) -> std::result::Result<(), String> {
+/// How long a read-only query may take before it is abandoned.
+///
+/// Generous rather than tight: `codex plugin list` contacts a remote catalog and
+/// takes about ten seconds on a good day. The point is not to be quick, it is to
+/// be *bounded* - `status` is a diagnostic and must not be capable of blocking
+/// forever on somebody else's network call.
+const QUERY_LIMIT: Duration = Duration::from_secs(45);
+
+/// How long a change may take. It clones a repository, so minutes are normal.
+const CHANGE_LIMIT: Duration = Duration::from_secs(600);
+
+/// What one invocation did.
+enum Outcome {
+    Succeeded(String),
+    /// Ran to completion and reported failure; the payload is its stderr.
+    Failed(String),
+    /// Never finished within its limit, and was killed.
+    TimedOut,
+    /// Could not be started at all.
+    Unavailable(String),
+}
+
+/// Run one `<program> plugin ...` invocation under a time limit.
+///
+/// Two deliberate choices, both learned the hard way:
+///
+/// **Output goes to temporary files, not pipes.** A CLI that leaves a
+/// background process holding the write end keeps the pipe open after the
+/// command itself has exited, and `Command::output()` then waits for an EOF that
+/// never comes. A file has no such end to wait for.
+///
+/// **The wait is polled, not blocking.** `wait()` cannot be interrupted, so a
+/// manager that stalls - prompting on a console it inherited, or waiting on a
+/// network that is not answering - would take the caller with it.
+fn run(cli: &PluginCli, args: &[&str], limit: Duration) -> Outcome {
+    let stamp = std::process::id();
+    let out_path = std::env::temp_dir().join(format!("mcp-setup-{stamp}-{}.out", cli.program));
+    let err_path = out_path.with_extension("err");
+
+    let (Ok(out_file), Ok(err_file)) = (File::create(&out_path), File::create(&err_path)) else {
+        return Outcome::Unavailable("cannot create a temporary file for the output".to_string());
+    };
+
     let mut command = agent_command(cli.program);
     command.arg("plugin");
     for arg in args {
         command.arg(arg);
     }
-    // No stdin: a manager that decides to prompt must fail rather than hang a
-    // non-interactive install forever.
+    // No stdin: a manager that decides to prompt fails instead of waiting for an
+    // answer that is never coming.
     command.stdin(Stdio::null());
+    command.stdout(Stdio::from(out_file));
+    command.stderr(Stdio::from(err_file));
 
-    match command.output() {
-        Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            Err(if stderr.is_empty() {
-                format!("exited with {}", out.status)
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            cleanup(&out_path, &err_path);
+            return Outcome::Unavailable(format!("could not run `{}`: {error}", cli.program));
+        }
+    };
+
+    let status = match wait_bounded(&mut child, limit) {
+        Ok(status) => status,
+        Err(error) => {
+            cleanup(&out_path, &err_path);
+            return Outcome::Unavailable(format!("could not wait for `{}`: {error}", cli.program));
+        }
+    };
+
+    let stdout = std::fs::read_to_string(&out_path).unwrap_or_default();
+    let stderr = std::fs::read_to_string(&err_path).unwrap_or_default();
+    cleanup(&out_path, &err_path);
+
+    match status {
+        None => Outcome::TimedOut,
+        Some(status) if status.success() => Outcome::Succeeded(stdout),
+        Some(status) => {
+            let stderr = stderr.trim().to_string();
+            Outcome::Failed(if stderr.is_empty() {
+                format!("exited with {status}")
             } else {
                 stderr
             })
         }
-        Err(error) => Err(format!("could not run `{}`: {error}", cli.program)),
     }
+}
+
+/// Wait for `child`, killing it once `limit` has passed.
+///
+/// `Ok(None)` means it had to be killed. Separated from [`run`] so the part that
+/// can hang is the part a test can drive with a real slow process.
+fn wait_bounded(
+    child: &mut std::process::Child,
+    limit: Duration,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let started = Instant::now();
+    loop {
+        match child.try_wait()? {
+            Some(status) => return Ok(Some(status)),
+            None if started.elapsed() >= limit => {
+                child.kill()?;
+                child.wait()?;
+                return Ok(None);
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn cleanup(out_path: &Path, err_path: &Path) {
+    let _ = std::fs::remove_file(out_path);
+    let _ = std::fs::remove_file(err_path);
 }
 
 /// Register the marketplace, then install the plugin from it.
@@ -140,30 +233,46 @@ fn run(cli: &PluginCli, args: &[&str]) -> std::result::Result<(), String> {
 /// the expected answer, not a problem. Only the install itself is required to
 /// succeed - if the marketplace really is missing, that is what it will say.
 pub fn apply(cli: &PluginCli, spec: &PluginSpec) -> Result<String> {
-    let marketplace = run(cli, &["marketplace", "add", &spec.source]);
+    let marketplace = run(cli, &["marketplace", "add", &spec.source], CHANGE_LIMIT);
     let selector = selector(spec);
 
-    run(cli, &[cli.install, &selector]).map_err(|detail| {
-        let detail = match &marketplace {
-            Err(first) => format!("{detail}; adding the marketplace also failed: {first}"),
-            Ok(()) => detail,
-        };
-        failed(cli, cli.install, detail)
-    })?;
-
-    Ok(format!("plugin {selector} via `{} plugin`", cli.program))
+    match run(cli, &[cli.install, &selector], CHANGE_LIMIT) {
+        Outcome::Succeeded(_) => Ok(format!("plugin {selector} via `{} plugin`", cli.program)),
+        Outcome::TimedOut => Err(failed(
+            cli,
+            cli.install,
+            format!("still running after {}s; killed", CHANGE_LIMIT.as_secs()),
+        )),
+        Outcome::Failed(detail) | Outcome::Unavailable(detail) => {
+            // Naming both halves matters: "plugin not found" reads very
+            // differently once you know the marketplace was never added.
+            let detail = match &marketplace {
+                Outcome::Failed(first) | Outcome::Unavailable(first) => {
+                    format!("{detail}; adding the marketplace also failed: {first}")
+                }
+                Outcome::TimedOut => format!("{detail}; adding the marketplace timed out"),
+                Outcome::Succeeded(_) => detail,
+            };
+            Err(failed(cli, cli.install, detail))
+        }
+    }
 }
 
 /// Uninstall the plugin. The marketplace is left registered: the user may have
 /// other plugins from it, and removing it would take those with it.
 pub fn remove(cli: &PluginCli, spec: &PluginSpec) -> Result<bool> {
-    match run(cli, &[cli.remove, &spec.name]) {
-        Ok(()) => Ok(true),
+    match run(cli, &[cli.remove, &spec.name], CHANGE_LIMIT) {
+        Outcome::Succeeded(_) => Ok(true),
         // Not installed is the same end state the caller asked for, and both
         // managers report it as a failure. Distinguishing it from a real error
         // by parsing prose would break on the next wording change, so this
         // reports "nothing was removed" instead of inventing a certainty.
-        Err(_) => Ok(false),
+        Outcome::Failed(_) | Outcome::Unavailable(_) => Ok(false),
+        Outcome::TimedOut => Err(failed(
+            cli,
+            cli.remove,
+            format!("still running after {}s; killed", CHANGE_LIMIT.as_secs()),
+        )),
     }
 }
 
@@ -173,17 +282,15 @@ pub fn remove(cli: &PluginCli, spec: &PluginSpec) -> Result<bool> {
 /// itself could not be run, which is not the same as "not installed" and must
 /// not be reported as one.
 pub fn installed(cli: &PluginCli, spec: &PluginSpec) -> Option<bool> {
-    let output = agent_command(cli.program)
-        .arg("plugin")
-        .arg("list")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    match run(cli, &["list"], QUERY_LIMIT) {
+        Outcome::Succeeded(listing) => {
+            Some(listing.contains(&selector(spec)) || listing.contains(&spec.name))
+        }
+        // A manager that failed, could not start, or had to be killed has told
+        // us nothing about whether the plugin is there. Saying "not installed"
+        // here would turn a slow network into a confident lie.
+        _ => None,
     }
-    let listing = String::from_utf8_lossy(&output.stdout);
-    Some(listing.contains(&selector(spec)) || listing.contains(&spec.name))
 }
 
 #[cfg(test)]
@@ -215,6 +322,62 @@ mod tests {
         assert!(applies("codex", &Scope::Project("/tmp".into()), Some(&spec)).is_none());
         // No plugin in the spec: the MCP entry remains the only channel.
         assert!(applies("codex", &Scope::User, None).is_none());
+    }
+
+    /// A process that outlasts its limit is killed, and the wait returns.
+    ///
+    /// The regression this guards: `status` shells out to two plugin managers,
+    /// one of which contacts a remote catalog. Before this, a manager that never
+    /// answered took the whole diagnostic with it.
+    #[test]
+    fn a_process_that_overruns_is_killed() {
+        let mut sleeper = if cfg!(windows) {
+            // No `sleep` on Windows; a ping to loopback is the usual stand-in.
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30");
+            c
+        };
+        let mut child = sleeper
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the sleeper starts");
+
+        let started = Instant::now();
+        let status = wait_bounded(&mut child, Duration::from_millis(300)).expect("wait succeeds");
+
+        assert!(status.is_none(), "an overrunning process must report as killed");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the wait returned after {:?}, so the limit did not hold",
+            started.elapsed()
+        );
+    }
+
+    /// A process that finishes in time reports its own status, not a timeout.
+    #[test]
+    fn a_process_that_finishes_reports_its_status() {
+        let mut quick = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "exit", "0"]);
+            c
+        } else {
+            std::process::Command::new("true")
+        };
+        let mut child = quick
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the quick command starts");
+
+        let status = wait_bounded(&mut child, Duration::from_secs(30))
+            .expect("wait succeeds")
+            .expect("it finished on its own");
+        assert!(status.success());
     }
 
     #[test]
