@@ -184,7 +184,7 @@ fn ensure_key_available(client: &TomlClient, doc: &DocumentMut, plan: &InstallPl
     }
 }
 
-fn upsert_toml(client: &TomlClient, path: &Path, plan: &InstallPlan) -> Result<bool> {
+fn upsert_toml(client: &TomlClient, path: &Path, plan: &InstallPlan) -> Result<Written> {
     let raw = if path.exists() {
         std::fs::read_to_string(path).map_err(|e| SetupError::io(path.to_path_buf(), e))?
     } else {
@@ -236,17 +236,36 @@ fn upsert_toml(client: &TomlClient, path: &Path, plan: &InstallPlan) -> Result<b
             ))
         })?;
 
-    let changed = match servers.get(&plan.mcp_server_key) {
-        Some(prev) => prev.to_string() != Item::Table(entry.clone()).to_string(),
-        None => true,
-    };
     servers.insert(&plan.mcp_server_key, Item::Table(entry));
+
+    // Whether the file changed is asked of the file, not of the entry.
+    //
+    // The old test compared two rendered tables - one carrying the whitespace it
+    // had been parsed with, the other freshly built and carrying none - so it
+    // said "changed" on every single run. Re-running install then reported a
+    // change that had not happened and left a backup file behind each time.
+    // Rendering the whole document and comparing it with what was read answers
+    // the question the caller is actually asking.
+    let rendered = doc.to_string();
+    if rendered == raw {
+        return Ok(Written::Unchanged);
+    }
 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| SetupError::io(parent.to_path_buf(), e))?;
     }
-    std::fs::write(path, doc.to_string()).map_err(|e| SetupError::io(path.to_path_buf(), e))?;
-    Ok(changed)
+    // D3: the backup belongs here, after it is known that something will be
+    // written - not before, where it fired on every no-op install. The JSON
+    // engine already did it this way; this is the two of them agreeing again.
+    let backup = backup_file_if_exists(path)?;
+    std::fs::write(path, rendered).map_err(|e| SetupError::io(path.to_path_buf(), e))?;
+    Ok(Written::Changed(backup))
+}
+
+/// What `upsert_toml` did, and the backup it took if it wrote.
+enum Written {
+    Unchanged,
+    Changed(Option<PathBuf>),
 }
 
 /// `trust_manifest` allows removing an entry written by the agent's own CLI (which strips our env
@@ -392,10 +411,10 @@ impl McpClient for TomlClient {
         let (changed, backup_path, note) = match cli_outcome {
             CliOutcome::Succeeded => (true, None, None),
             other => {
-                let backup_path = backup_file_if_exists(&settings_path)?;
                 let note = fallback_note(self, &other, &settings_path);
                 match upsert_toml(self, &settings_path, plan) {
-                    Ok(changed) => (changed, backup_path, note),
+                    Ok(Written::Unchanged) => (false, None, note),
+                    Ok(Written::Changed(backup)) => (true, backup, note),
                     Err(e) => return Err(apply_error(self, e, &other)),
                 }
             }
