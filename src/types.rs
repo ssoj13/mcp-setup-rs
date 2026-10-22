@@ -1,7 +1,6 @@
 //! Shared vocabulary: scope, context, the install plan, and the three report shapes.
 
 use std::collections::BTreeMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -39,16 +38,19 @@ impl Scope {
     }
 
     /// Stable per-scope id used in manifest file names. Hashing the canonical project path
-    /// keeps the name short and filesystem-safe while staying stable across runs.
+    /// with deterministic 64-bit FNV-1a keeps the name short and stable across runs and Rust toolchains.
     pub fn slug(&self) -> Result<String> {
         match self {
             Self::User => Ok(SCOPE_USER.to_string()),
             Self::Project(root) => {
                 ensure_project_root(root)?;
                 let canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
-                let mut h = DefaultHasher::new();
-                canon.to_string_lossy().hash(&mut h);
-                Ok(format!("project_{:x}", h.finish()))
+                let mut hash: u64 = 0xcbf29ce484222325;
+                for &b in canon.to_string_lossy().as_bytes() {
+                    hash ^= u64::from(b);
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                Ok(format!("project_{hash:016x}"))
             }
         }
     }

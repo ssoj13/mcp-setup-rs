@@ -11,9 +11,8 @@ use crate::docs::HintDocs;
 use crate::error::{Result, SetupError};
 use crate::plugin::{self, PluginSpec};
 use crate::types::{
-    Channel,
-    ApplyReport, HintsConfig, InstallPlan, RemoveReport, Scope, SetupContext, StatusReport,
-    StdioMcpEntry,
+    ApplyReport, Channel, HintsConfig, InstallPlan, RemoveReport, Scope, SetupContext,
+    StatusReport, StdioMcpEntry,
 };
 
 /// Identity and launch recipe of the MCP server being installed.
@@ -68,10 +67,11 @@ impl HostSpec {
         install_id: impl Into<String>,
         command: impl Into<String>,
     ) -> Self {
+        let raw_cmd = command.into();
         Self {
             server_key: server_key.into(),
             install_id: install_id.into(),
-            command: command.into(),
+            command: strip_verbatim(&raw_cmd),
             args: Vec::new(),
             env: BTreeMap::new(),
             hints: HintsConfig::default(),
@@ -359,7 +359,8 @@ mod resolve_tests {
     /// healthy. `status` used to have no way to tell this from a working entry.
     #[test]
     fn a_missing_path_does_not_resolve() {
-        let missing = std::env::temp_dir().join("mcp-setup-rs-definitely-not-here.exe");
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let missing = dir.path().join("mcp-setup-rs-definitely-not-here.exe");
         assert!(!missing.exists(), "test fixture must not exist");
         assert!(!command_resolves(&missing.to_string_lossy()));
     }
