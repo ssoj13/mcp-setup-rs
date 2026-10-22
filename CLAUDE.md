@@ -50,17 +50,19 @@ src/mcp_setup.rs   lib root (путь задан в [lib] path)
 - Манифесты старого формата читаются через `#[serde(alias)]` на `hints_file`/`hints_marker`
   (раньше назывались `second_level_qwen_md` / `second_level_marker_token`).
 
-## Клиенты (18)
+## Клиенты (27)
 
-CLI: claude, codex, grok (xAI Grok Build), gemini, qwen, opencode, amp, crush.
-Редакторы: cursor, vscode, zed, windsurf, kiro, junie. Расширения VS Code: cline, roo.
+CLI и десктопные агенты: antigravity (Google Antigravity), claude, codex, grok (xAI Grok Build),
+gemini, qwen, copilot (GitHub Copilot CLI), vibe (Mistral Vibe), opencode, kilo (Kilo CLI),
+augment (Augment Code), amazonq (Amazon Q Developer), amp, crush.
+Редакторы: cursor, vscode, zed, windsurf, trae, kiro, junie.
+Расширения VS Code: cline, roo, kilocode, continue.
 Прочее: claude-desktop, warp.
 
 Сознательно НЕ поддержаны:
 - JetBrains AI Assistant — конфиг MCP лежит во внутреннем хранилище IDE, файла нет вообще.
-- Goose / Continue.dev — YAML и другие имена полей (у Goose `cmd`/`envs`), нужен отдельный движок.
+- Goose — YAML и другие имена полей (`cmd`/`envs`), нужен отдельный движок.
 - LM Studio — документированный путь противоречит открытому багрепорту, ждём стабилизации доков.
-- Trae — путь глобального конфига не подтверждён официальными доками.
 
 ## TODO
 

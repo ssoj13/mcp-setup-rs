@@ -46,33 +46,45 @@ $ my-mcp uninstall
 
 ## Supported clients
 
-18 agents. `--client <id>` targets one; the default is all of them (an agent the user does not have
+27 agents. `--client <id>` targets one; the default is all of them (an agent the user does not have
 is skipped, never created).
 
 | id | Client | Config | Servers key | Context file |
 |---|---|---|---|---|
+| `antigravity` | Antigravity | `~/.gemini/config/mcp_config.json` / `.agents/mcp_config.json` | `mcpServers` | `GEMINI.md` |
 | `claude` | Claude Code | `~/.claude.json` / `<proj>/.mcp.json` | `mcpServers` | `CLAUDE.md` |
 | `claude-desktop` | Claude Desktop | `claude_desktop_config.json` | `mcpServers` | — |
 | `codex` | Codex | `~/.codex/config.toml` (or `codex mcp add`) | `mcp_servers` | `AGENTS.md` |
 | `grok` | Grok Build (xAI) | `~/.grok/config.toml` | `mcp_servers` | `AGENTS.md` |
 | `gemini` | Gemini CLI | `~/.gemini/settings.json` | `mcpServers` | `GEMINI.md` |
 | `qwen` | Qwen Code | `~/.qwen/settings.json` | `mcpServers` | `QWEN.md` |
+| `copilot` | GitHub Copilot CLI | `~/.copilot/mcp-config.json` | `mcpServers` | — |
+| `vibe` | Mistral Vibe | `~/.vibe/config.toml` | `[[mcp_servers]]` | `AGENTS.md` |
 | `opencode` | OpenCode | `~/.config/opencode/opencode.json` | `mcp` | `AGENTS.md` |
+| `kilo` | Kilo CLI | `~/.config/kilo/kilo.jsonc` / `kilo.jsonc` | `mcp` | `AGENTS.md` |
+| `augment` | Augment Code | `~/.augment/settings.json` | `mcpServers` | — |
+| `amazonq` | Amazon Q | `~/.aws/amazonq/mcp.json` / `.amazonq/mcp.json` | `mcpServers` | — |
 | `amp` | Amp | `~/.config/amp/settings.json` | `amp.mcpServers` | `AGENTS.md` |
 | `crush` | Crush | `crush.json` | `mcp` | `CRUSH.md` |
 | `cursor` | Cursor | `~/.cursor/mcp.json` | `mcpServers` | `AGENTS.md` |
 | `vscode` | VS Code (Copilot) | `mcp.json` / `.vscode/mcp.json` | `servers` | — |
 | `zed` | Zed | Zed `settings.json` | `context_servers` | `AGENTS.md` |
 | `windsurf` | Windsurf | `~/.codeium/windsurf/mcp_config.json` | `mcpServers` | — |
+| `trae` | Trae | `Trae/User/mcp.json` / `.trae/mcp.json` | `mcpServers` | — |
 | `kiro` | Kiro | `~/.kiro/settings/mcp.json` | `mcpServers` | `AGENTS.md` |
 | `junie` | JetBrains Junie | `~/.junie/mcp/mcp.json` | `mcpServers` | — |
 | `cline` | Cline | `cline_mcp_settings.json` | `mcpServers` | — |
 | `roo` | Roo Code | Roo `mcp_settings.json` / `.roo/mcp.json` | `mcpServers` | `AGENTS.md` |
+| `kilocode` | Kilo Code | Kilo Code `mcp_settings.json` / `.kilocode/mcp.json` | `mcpServers` | `AGENTS.md` |
+| `continue` | Continue | `~/.continue/mcpServers/mcp.json` / `.continue/mcpServers/mcp.json` | `mcpServers` | — |
 | `warp` | Warp | `~/.warp/.mcp.json` | `mcpServers` | `WARP.md` |
 
-Dialects differ, and the crate owns that knowledge: VS Code needs `"type": "stdio"`, OpenCode wants
-`command` as an argv array, Zed marks local servers `"source": "custom"`, Amp nests everything under
-a single dotted `amp.mcpServers` key, and Codex/Grok are TOML rather than JSON.
+Dialects differ, and the crate owns that knowledge: VS Code needs `"type": "stdio"`, OpenCode and
+Kilo CLI want `command` as an argv array, GitHub Copilot CLI wants `"type": "local"` with
+`"tools": ["*"]`, Zed marks local servers `"source": "custom"`, Amp nests everything under a single
+dotted `amp.mcpServers` key, Codex/Grok are TOML tables, Mistral Vibe uses TOML `[[mcp_servers]]`
+array-of-tables, and Antigravity automatically receives wildcard permission grants in
+`~/.gemini/config/config.json`.
 
 ## Two levels
 
@@ -98,8 +110,8 @@ line in `all()`. The roundtrip test walks the registry, so a new client is cover
 suite automatically. Only a genuinely new config format needs an `impl McpClient`.
 
 Not supported on purpose: **JetBrains AI Assistant** (MCP config lives in internal IDE storage —
-there is no file to write), and the YAML-config agents (Goose, Continue.dev), whose formats differ
-enough to need their own engine.
+there is no file to write), and YAML-only agents (Goose), whose format differs enough to need its
+own engine.
 
 ## License
 

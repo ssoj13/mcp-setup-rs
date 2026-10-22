@@ -7,8 +7,38 @@ is a resync those hosts need to pick up.
 
 ## [Unreleased]
 
+### Added
+
+- **9 new CLI/GUI agents (27 total):** `antigravity` (Google Antigravity, with automatic
+  `userSettings.globalPermissionGrants.allow` wildcard grants in `~/.gemini/config/config.json`),
+  `copilot` (GitHub Copilot CLI, `EntryStyle::TypedLocalWithTools`), `vibe` (Mistral Vibe,
+  `TomlStyle::ArrayOfTables` `[[mcp_servers]]` with automatic conversion from default empty
+  `mcp_servers = []`), `kilo` (Kilo CLI), `augment` (Augment Code), `amazonq` (Amazon Q Developer),
+  `trae` (Trae IDE), `kilocode` (Kilo Code VS Code extension), and `continue` (Continue
+  `mcpServers/mcp.json`).
+- **`install --force` takes over an entry we do not own.** Without it, `install` refuses when the
+  key already holds a hand-written entry (what `status` calls `conflict`) — silently replacing
+  someone's own configuration is worse than failing loudly, so the refusal stays the default.
+  `--force` is the explicit "this key is mine now": the previous content goes to a timestamped
+  backup first, and the apply report carries `overwrote an unmanaged entry (--force)` so the
+  takeover is never silent. Both the JSON and TOML ownership guards honour it. Library callers
+  use `HostSpec::with_force(true)`.
+  `uninstall` is deliberately *not* covered: refusing to delete an entry we never created is a
+  different risk from refusing to overwrite one.
+
 ### Fixed
 
+- **`marked_md`: version-bump upgrades no longer leave duplicate context blocks behind.** When a
+  server bumped its version (`0.2.0` -> `0.2.1`), the marker token changed (`<key>__<slug>_0_2_0` ->
+  `<key>__<slug>_0_2_1`), causing `upsert` to append a second block instead of replacing the older
+  version's block. `find_block` now matches the `<key>__` prefix and deduplicates any leftover blocks
+  for the same server while preserving user notes outside the managed section.
+- **`toml_client`: `codex mcp add` no longer strips `env` and `MCP_SETUP_INSTALL_ID`.** After the
+  `codex` CLI succeeds, `upsert_toml` always runs to enrich the entry with the full `env` map and
+  `MCP_SETUP_INSTALL_ID`, preventing false `conflict` statuses on subsequent `status`/`install` runs.
+- **`types::Scope::slug` uses deterministic 64-bit FNV-1a** instead of `DefaultHasher` so project
+  manifest filenames are stable across Rust compiler versions and platforms.
+- **`HostSpec::new` strips Windows `\\?\` verbatim prefixes** consistently with `from_current_exe`.
 - **`HostSpec::from_current_exe` registers the installed binary, not the running one.** It used to
   record whatever executable happened to be running, so a server registering itself from
   `target/release` baked a build-tree path into every agent config — a path that dies on the next
@@ -24,18 +54,6 @@ is a resync those hosts need to pick up.
   (`\?\UNC\server\share` folds back to `\server\share`). Two live configs carried it; it is
   legal for `CreateProcess` but not universally understood by the Node / Python launchers that
   read these files.
-
-### Added
-
-- **`install --force` takes over an entry we do not own.** Without it, `install` refuses when the
-  key already holds a hand-written entry (what `status` calls `conflict`) — silently replacing
-  someone's own configuration is worse than failing loudly, so the refusal stays the default.
-  `--force` is the explicit "this key is mine now": the previous content goes to a timestamped
-  backup first, and the apply report carries `overwrote an unmanaged entry (--force)` so the
-  takeover is never silent. Both the JSON and TOML ownership guards honour it. Library callers
-  use `HostSpec::with_force(true)`.
-  `uninstall` is deliberately *not* covered: refusing to delete an entry we never created is a
-  different risk from refusing to overwrite one.
 
 ### Changed
 
