@@ -166,6 +166,12 @@ def cmd_sync(update_git_deps: bool) -> int:
         for repo in GIT_DEP_TARGETS:
             if not (repo / "Cargo.toml").exists():
                 continue
+            subprocess.run(
+                ["cargo", "metadata", "--format-version", "1"],
+                cwd=repo,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             rc = run_cmd(["cargo", "update", "-p", "mcp-setup-rs"], cwd=repo)
             if rc != 0:
                 print(f"  [warn] cargo update -p mcp-setup-rs failed in {repo.name} (exit {rc})")
