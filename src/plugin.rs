@@ -350,7 +350,10 @@ mod tests {
         let started = Instant::now();
         let status = wait_bounded(&mut child, Duration::from_millis(300)).expect("wait succeeds");
 
-        assert!(status.is_none(), "an overrunning process must report as killed");
+        assert!(
+            status.is_none(),
+            "an overrunning process must report as killed"
+        );
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "the wait returned after {:?}, so the limit did not hold",
